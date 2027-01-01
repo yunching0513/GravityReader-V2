@@ -20,9 +20,6 @@ Three independent checks enforce it, and every one must pass:
      anywhere in this file — not even to clean up a failed temp write. A hub
      note is extended by inserting under its `## Captures` heading, never
      regenerated, so anything you edit by hand in it survives.
-
-That is stricter than glossary.py, which regenerates Glossary.md wholesale.
-Acceptable for one machine-format file; not for arbitrary notes.
 """
 
 import os
@@ -84,7 +81,7 @@ def find_vault():
     most recently used one.
     """
     override = os.getenv("GR_VAULT_DIR")
-    if override:
+    if override is not None:
         return override if os.path.isdir(override) else None
     for cfg in _obsidian_configs():
         try:
@@ -92,13 +89,15 @@ def find_vault():
                 vaults = (json.load(f) or {}).get("vaults", {}) or {}
         except Exception:
             continue
-        candidates = [v for v in vaults.values() if isinstance(v, dict) and v.get("path")]
-        if not candidates:
+        if not isinstance(vaults, dict):
             continue
-        candidates.sort(key=lambda v: (bool(v.get("open")), v.get("ts", 0)), reverse=True)
-        path = candidates[0]["path"]
-        if os.path.isdir(path):
-            return path
+        candidates = [v for v in vaults.values() if isinstance(v, dict)
+                      and isinstance(v.get("path"), str) and os.path.isdir(v["path"])]
+        if candidates:
+            def priority(v):
+                ts = v.get("ts")
+                return v.get("open") is True, ts if isinstance(ts, (float, int)) else 0
+            return max(candidates, key=priority)["path"]
     return None
 
 

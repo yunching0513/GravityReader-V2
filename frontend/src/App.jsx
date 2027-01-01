@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense, lazy } from 'react';
 import { AlertCircle, Menu, X, Upload, ChevronDown, ChevronLeft, ChevronRight, Plus, Check, Trash2, Volume2, Headphones, Share2, BookMarked } from 'lucide-react';
 import PdfReader from './components/PdfReader';
+import TyperButton from './components/TyperButton';
+import { Briefing, ReadingTools } from './components/ReadingTools';
+import { useReadingHistory } from './utils/useReadingHistory';
+import { useReaderLinks } from './utils/useReaderLinks';
 import AudioBar from './components/AudioBar';
 import { saveFile, getFiles, deleteFile, updateFilePage, addNote, getNotes, deleteNote, getTranslation, putTranslation, addDump, getDumps, isSchemaStale } from './utils/db';
 import { BookOpen, Timer, FileDown, Network, Link2 } from 'lucide-react';
@@ -89,7 +93,6 @@ function App() {
     // Notes State (per-document)
     const [activeTab, setActiveTab] = useState('reading'); // 'reading' | 'notes'
     const [notes, setNotes] = useState([]);
-    const [noteDraft, setNoteDraft] = useState('');
     const [justCaptured, setJustCaptured] = useState(null);
     const [shareNote, setShareNote] = useState(null); // note being exported as a card
 
@@ -146,6 +149,7 @@ function App() {
     }, []);
     const offerResume = useCallback(async (fileId, page) => {
         const next = await lastCutFor(fileId);
+        if (currentFileIdRef.current !== fileId || currentPageRef.current !== page) return;
         if ((page && page > 1) || next) setResumeInfo({ fileId, page: page || 1, next });
         else setResumeInfo(null);
     }, [lastCutFor]);
@@ -153,7 +157,8 @@ function App() {
     // Jump the viewer to a page, even if it was asked for that page before.
     const goToPage = useCallback((p) => {
         setRequestedPage(null);
-        requestAnimationFrame(() => setRequestedPage(p));
+        const id = currentFileIdRef.current;
+        requestAnimationFrame(() => { if (id === currentFileIdRef.current) setRequestedPage(p); });
     }, []);
     const ttsPageRef = useRef(1);     // page currently being read (for auto-advance)
     const pdfDocumentRef = useRef(null);
@@ -586,14 +591,21 @@ function App() {
         api.listDigests().then(setDigestList).catch(() => {});
     }, []);
 
+    const links = useReaderLinks(loadFileFromLibrary, showToast);
+    const history = useReadingHistory(currentFileId, currentDocName, currentPage, loadFileFromLibrary, showToast);
+    const { draft: noteDraft, setDraft: setNoteDraft } = history;
+
     // Load the library on mount, and open whatever was being read last time:
     // coming back should land you on the page, not on an empty screen.
     useEffect(() => {
+        let active = true;
         loadLibrary().then((files) => {
+            if (!active || links.received.current || currentFileIdRef.current) return;
             const id = getSetting('ui.lastFileId');
             const last = id != null && files.find((f) => f.id === id);
             if (last) loadFileFromLibrary(last, { quiet: true });
         });
+        return () => { active = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -614,21 +626,24 @@ function App() {
     useEffect(() => {
         if (!currentFileId) { setNotes([]); return; }
         getNotes(currentFileId)
-            .then(list => setNotes(list.sort((a, b) => b.createdAt - a.createdAt)))
+            .then(list => {
+                if (currentFileIdRef.current === currentFileId) setNotes(list.sort((a, b) => b.createdAt - a.createdAt));
+            })
             .catch(err => console.error("Failed to load notes:", err));
     }, [currentFileId]);
 
     const refreshNotes = async () => {
         if (!currentFileId) return;
         const list = await getNotes(currentFileId);
-        setNotes(list.sort((a, b) => b.createdAt - a.createdAt));
+        if (currentFileIdRef.current === currentFileId) setNotes(list.sort((a, b) => b.createdAt - a.createdAt));
     };
 
     const handleAddNote = async () => {
         const text = noteDraft.trim();
         if (!text || !currentFileId) return;
-        const saved = await addNote({ fileId: currentFileId, text, source: 'manual', page: currentPageRef.current });
-        setNoteDraft('');
+        const saved = await history.submit(() => addNote({ fileId: currentFileId, text, source: 'manual', page: currentPageRef.current }));
+        if (!saved) return;
+        history.noted();
         await refreshNotes();
         if (getSetting('vault.sync') && !IS_WEB) writeNoteToVault(saved);
     };
@@ -639,6 +654,7 @@ function App() {
             return;
         }
         const saved = await addNote({ fileId: currentFileId, en, zh, source: 'reading', page: currentPageRef.current });
+        history.noted();
         setJustCaptured(en);
         setTimeout(() => setJustCaptured(null), 1200);
         await refreshNotes();
@@ -782,7 +798,8 @@ function App() {
             setGlossaryAvail(!!s.available);
             if (s.available) setGlossary((await api.glossaryList()).entries || []);
             else setGlossary([]);
-        } catch {
+        } catch (err) {
+            if (err.response?.data?.detail) showToast(err.response.data.detail, 'error');
             setGlossaryAvail(false);
         }
     };
@@ -810,7 +827,7 @@ function App() {
             setTimeout(() => setJustGlossaried(null), 1200);
             refreshGlossary();
         } catch (err) {
-            showToast(err?.message || '無法寫入片語本。');
+            showToast(err.response?.data?.detail || err?.message || '無法寫入片語本。');
         }
     };
 
@@ -874,15 +891,7 @@ function App() {
             try {
                 const newId = await saveFile(file);
                 await loadLibrary();
-                // Also load into reader immediately
-                setExternalFile(file);
-                setCurrentFileId(newId); // Assuming saveFile returns the ID, checking db.js implementation
-                setCurrentDocName(file.name);
-                setInitialPage(1);
-                setIsSidebarOpen(false);
-                setResumeInfo(null);
-                setSettingPath('ui.lastFileId', newId);
-                maybeOpenDump(newId, file.name);
+                loadFileFromLibrary({ id: newId, name: file.name, data: file });
             } catch (err) {
                 console.error("Failed to save file:", err);
                 showToast("存進書庫失敗,請再試一次。", 'error');
@@ -908,30 +917,38 @@ function App() {
 
     // `quiet`: reopening on launch. You're picking up where you left off, so
     // skip the before-reading ritual and just show where that was.
-    const loadFileFromLibrary = (fileData, { quiet = false } = {}) => {
+    function loadFileFromLibrary(fileData, { quiet = false, page = fileData.lastPage || 1 } = {}) {
         reader.stop();
-        setExternalFile(fileData.data);
-        setCurrentFileId(fileData.id);
-        setCurrentDocName(fileData.name);
-        setInitialPage(fileData.lastPage || 1);
+        const { id, name, data } = fileData;
+        if (id === currentFileId) {
+            if (quiet) goToPage(page);
+            else maybeOpenDump(id, name);
+            setIsSidebarOpen(false);
+            return;
+        }
+        setNotes([]);
+        currentFileIdRef.current = id;
+        currentPageRef.current = page;
+        setCurrentPage(null); // wait for the PDF's actual page count before taking a snapshot
+        setRequestedPage(null);
+        setExternalFile(data);
+        setCurrentFileId(id);
+        setCurrentDocName(name);
+        setInitialPage(page);
         setIsSidebarOpen(false);
-        setSettingPath('ui.lastFileId', fileData.id);
-        offerResume(fileData.id, fileData.lastPage || 1);
-        if (!quiet) maybeOpenDump(fileData.id, fileData.name);
-    };
+        setResumeInfo(null);
+        if (typeof id === 'number') setSettingPath('ui.lastFileId', id);
+        else links.remember({ ...fileData, timestamp: Date.now() });
+        offerResume(id, page);
+        if (!quiet) maybeOpenDump(id, name);
+    }
 
     // Open a Zotero paper's PDF straight into the reader (read-only).
     const openZoteroPaper = async (item) => {
         setZoteroLoading(true);
         try {
-            reader.stop();
-            const blob = await api.zoteroFile(item.attKey);
-            setExternalFile(blob);
-            setCurrentFileId(`zotero:${item.attKey}`);
-            setCurrentDocName(item.title);
-            setInitialPage(1);
-            setIsSidebarOpen(false);
-            maybeOpenDump(`zotero:${item.attKey}`, item.title);
+            const data = await api.zoteroFile(item.attKey);
+            loadFileFromLibrary({ id: `zotero:${item.attKey}`, name: item.title, data });
         } catch (e) {
             showToast('無法開啟此 PDF。');
         } finally {
@@ -2004,6 +2021,7 @@ function App() {
                         challenge: flow.challenge,
                         mode: flow.guideMode,
                     }}
+                    welcome={!externalFile && <Briefing files={libraryFiles} resume={history.resume} />}
                     topBanner={awaitingStart(pomo.session) ? (
                         <div className="gr-resume is-ready" role="status">
                             <span className="gr-resume-k">休息結束</span>
@@ -2026,6 +2044,7 @@ function App() {
                     ) : null}
                     toolbarExtra={(
                         <>
+                            <ReadingTools history={history} reading={!!currentFileId} onBreak={pomo.onBreak || !currentPage} />
                             <ThoughtInbox items={thoughts} onAdd={addThought} onDone={doneThought} />
                             {pomo.running ? (
                                 <FocusTimer
@@ -2449,7 +2468,7 @@ function App() {
                                         <button
                                             className="gr-btn gr-btn--accent"
                                             onClick={handleAddNote}
-                                            disabled={!noteDraft.trim()}
+                                            disabled={history.saving || !noteDraft.trim()}
                                         >
                                             記下
                                         </button>
@@ -2514,6 +2533,9 @@ function App() {
                                                     </div>
                                                 )}
                                                 {n.text && <p className="gr-note-text">{n.text}</p>}
+                                                {!IS_WEB && vaultInfo?.available && (
+                                                    <TyperButton note={n} busy={vaultBusy === n.id} write={writeNoteToVault} showToast={showToast} />
+                                                )}
                                                 {Array.isArray(n.links) && n.links.length > 0 && (
                                                     <div className="gr-note-links">
                                                         {n.links.map((l) => (

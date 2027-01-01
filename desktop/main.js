@@ -8,6 +8,38 @@ const path = require('path');
 const http = require('http');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
+const { parseReaderLink, externalAllowed, findVault, typerLink, delivery } = require('./links');
+
+const deliveries = new Map();
+const pending = [];
+let started = false;
+
+function isRenderer(event) {
+    const url = process.env.GR_DEV_URL || pathToFileURL(rendererIndex()).href;
+    return deliveries.has(event.sender) && event.senderFrame && event.senderFrame === event.sender.mainFrame
+        && event.senderFrame.url === new URL(url).href;
+}
+
+ipcMain.on('gr:listening', (event) => {
+    if (isRenderer(event)) deliveries.get(event.sender).listening();
+});
+
+ipcMain.handle('gr:typer', async (event, seed, id) => {
+    if (process.platform !== 'darwin' || !isRenderer(event)) return '無法開啟 Typer。';
+    let link;
+    try {
+        link = typerLink(findVault(app.getPath('home')), seed, id);
+    } catch (err) {
+        return err.code ? '無法讀取 Obsidian 筆記。' : err.message;
+    }
+    try {
+        if (!app.getApplicationNameForProtocol('typer://')) return '找不到 Typer';
+        await shell.openExternal(link);
+        return null;
+    }
+    catch { return '找不到 Typer'; }
+});
 
 // Reveal a generated file (e.g. an exported audiobook) in Finder.
 ipcMain.handle('gr:reveal', (_e, p) => {
@@ -126,22 +158,42 @@ function createWindow() {
         opts.y = saved.y + offset;
     }
     const win = new BrowserWindow(opts);
-    win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+    const wc = win.webContents;
+    const inbox = delivery((url) => wc.send('gr:open', url));
+    deliveries.set(wc, inbox);
+    wc.on('did-start-navigation', (_event, _url, sameDocument, mainFrame) => {
+        if (mainFrame && !sameDocument) inbox.navigate();
+    });
+    wc.on('did-finish-load', inbox.loaded);
+    win.on('closed', () => {
+        deliveries.delete(wc);
+        pending.push(...inbox.drain());
+        if (pending.length && deliveries.size) foreground();
+    });
+    wc.setWindowOpenHandler(({ url }) => {
+        if (externalAllowed(url)) shell.openExternal(url).catch(() => {});
+        return { action: 'deny' };
+    });
+    wc.on('will-navigate', (event, url) => {
+        event.preventDefault();
+        if (externalAllowed(url)) shell.openExternal(url).catch(() => {});
+    });
     win.on('close', () => saveBounds(win));
     return win;
 }
 
 // Open an independent app window (reuses the running backend).
-async function openWindow() {
+function openWindow() {
     const win = createWindow();
     if (backendReady) { loadRenderer(win); return win; }
 
     win.loadFile(loadingPath());
     if (!backendProc) startBackend();
-    const ready = await waitForBackend();
-    if (win.isDestroyed()) return win;
-    if (ready) { backendReady = true; loadRenderer(win); }
-    else win.loadFile(loadingPath(), { hash: 'error' });
+    waitForBackend().then((ready) => {
+        if (win.isDestroyed()) return;
+        if (ready) { backendReady = true; loadRenderer(win); }
+        else win.loadFile(loadingPath(), { hash: 'error' });
+    });
     return win;
 }
 
@@ -202,18 +254,48 @@ function buildMenu() {
 }
 
 // ── lifecycle ──────────────────────────────────────────────────────────
-app.whenReady().then(() => {
-    buildMenu();
-    openWindow();
-});
+function foreground() {
+    if (!started) return;
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || openWindow();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    const inbox = deliveries.get(win.webContents);
+    for (const url of pending.splice(0)) inbox.enqueue(url);
+}
 
-app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) openWindow();
-});
+function acceptLink(raw) {
+    pending.push(parseReaderLink(raw) ? raw : null);
+    foreground();
+}
 
-app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
-});
+function acceptArgs(argv) {
+    const urls = argv.filter((arg) => /^yunsreader:/i.test(arg));
+    if (!urls.length) foreground();
+    else urls.forEach(acceptLink);
+}
 
-app.on('will-quit', stopBackend);
-process.on('exit', stopBackend);
+if (!app.requestSingleInstanceLock()) {
+    app.quit();
+} else {
+    app.on('open-url', (event, url) => {
+        event.preventDefault();
+        acceptLink(url);
+    });
+    app.on('second-instance', (_event, argv) => acceptArgs(argv));
+    if (process.platform === 'win32') acceptArgs(process.argv.slice(1));
+    app.whenReady().then(() => {
+        if (app.isPackaged) app.setAsDefaultProtocolClient('yunsreader');
+        buildMenu();
+        started = true;
+        foreground();
+    });
+    app.on('activate', () => {
+        if (!BrowserWindow.getAllWindows().length) foreground();
+    });
+    app.on('window-all-closed', () => {
+        if (process.platform !== 'darwin') app.quit();
+    });
+    app.on('will-quit', stopBackend);
+    process.on('exit', stopBackend);
+}

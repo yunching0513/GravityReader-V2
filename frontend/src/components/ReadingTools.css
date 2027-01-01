@@ -1,0 +1,18 @@
+.gr-reader-bar .gr-rewind { flex: none; white-space: nowrap; padding: 7px 9px; }
+@container (max-width: 850px) {
+  .gr-rewind span { display: none; }
+}
+.gr-reader-bar .gr-reminder { position: relative; flex: none; padding: 6px 2px; }
+.gr-reminder::before {
+  content: ''; display: block; width: 8px; height: 8px; border-radius: 50%;
+  background: #cb412c; opacity: 0.35;
+}
+.gr-reminder span {
+  display: none; position: absolute; top: 100%; right: 0; z-index: 4;
+  white-space: nowrap; font-size: 12px; color: var(--paper); background: var(--ink); padding: 5px 9px;
+}
+.gr-reminder:hover span, .gr-reminder:focus span { display: block; }
+.gr-briefing { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; max-width: 100%; }
+.gr-briefing p { margin: 10px 0 4px; }
+.gr-briefing button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gr-note .gr-typer { margin-top: 8px; text-transform: none; font-size: 12px; padding: 5px 9px; }

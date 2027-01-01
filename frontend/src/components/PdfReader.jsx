@@ -8,11 +8,12 @@ import 'react-pdf/dist/esm/Page/TextLayer.css';
 // the first page renders without a cross-origin round trip, and the worker can
 // never drift out of version-sync with the pdfjs-dist react-pdf resolves to.
 import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.js?url';
+import { clampPage } from '../utils/readerLink';
 import GuideCursor from './GuideCursor';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
 
-const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onPretend, onDocumentLoad, highlightedText, highlightColor, externalFile, initialPage, onPageChange, requestedPage, onReadPage, autoScroll, isReading, toolbarExtra, topBanner, guide }) => {
+const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onPretend, onDocumentLoad, highlightedText, highlightColor, externalFile, initialPage, onPageChange, requestedPage, onReadPage, autoScroll, isReading, toolbarExtra, topBanner, welcome, guide }) => {
     const [numPages, setNumPages] = useState(null);
     const [pageNumber, setPageNumber] = useState(1);
     const [file, setFile] = useState(null);
@@ -47,14 +48,16 @@ const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onP
     React.useEffect(() => {
         if (externalFile) {
             autoFitDoneRef.current = false;
+            if (file !== externalFile) setNumPages(null);
             setFile(externalFile);
-            setPageNumber(initialPage || 1);
+            setPageNumber(file === externalFile && numPages ? clampPage(initialPage, numPages) : initialPage || 1);
             setSel(null);
         }
     }, [externalFile, initialPage]);
 
     // Notify parent of page change
     React.useEffect(() => {
+        if (!numPages || (externalFile && file !== externalFile)) return;
         textIndexRef.current = null; // the old text layer is about to be replaced
         if (onPageChangeRef.current) onPageChangeRef.current(pageNumber);
         setSel(null);
@@ -63,11 +66,11 @@ const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onP
             docWrapRef.current.style.transition = 'opacity 0.22s ease';
             docWrapRef.current.style.opacity = '0.35';
         }
-    }, [pageNumber]);
+    }, [pageNumber, numPages, file, externalFile]);
 
     // Let the parent drive the page (read-aloud auto page-turn).
     React.useEffect(() => {
-        if (requestedPage && requestedPage !== pageNumber) setPageNumber(requestedPage);
+        if (requestedPage) setPageNumber(numPages ? clampPage(requestedPage, numPages) : requestedPage);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [requestedPage]);
 
@@ -93,6 +96,8 @@ const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onP
     }, [file, numPages]);
 
     function onDocumentLoadSuccess(pdf) {
+        if (externalFile && file !== externalFile) return;
+        setPageNumber((page) => clampPage(page, pdf.numPages));
         setNumPages(pdf.numPages);
         if (onDocumentLoad) onDocumentLoad(pdf);
     }
@@ -427,7 +432,7 @@ const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onP
                 {file ? (
                     <div ref={docWrapRef} className="gr-doc-wrap">
                         <Document file={file} onLoadSuccess={onDocumentLoadSuccess} className="gr-doc">
-                            <Page
+                            {numPages && <Page
                                 pageNumber={pageNumber}
                                 scale={scale}
                                 renderTextLayer={true}
@@ -447,11 +452,12 @@ const PdfReader = ({ onFileUpload, onTextSelect, onReadSelection, onExplain, onP
                                         onFinishPage={guide.onFinishPage}
                                     />
                                 )}
-                            </Page>
+                            </Page>}
                         </Document>
                     </div>
                 ) : (
                     <div className="gr-empty">
+                        {welcome}
                         <div className="glyph">空</div>
                         <div className="en">An empty page</div>
                         <label className="gr-upload" style={{ marginTop: '8px' }}>

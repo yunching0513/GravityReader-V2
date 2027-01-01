@@ -14,6 +14,9 @@ The vault is the source of truth; this module only parses/upserts that one file.
 import os
 import re
 import datetime
+import stat
+import tempfile
+import threading
 
 # ── Obsidian vault detection ──────────────────────────────────────────
 # Shared with the associative-notes module. It used to live here and only
@@ -37,8 +40,7 @@ _HEADER = (
 # (so hand-typed `- zh → en` lines still parse).
 _LINE_RE = re.compile(
     r"^- (?P<zh>.+?)\s*(?:→|->)\s*(?P<en>.+?)"
-    r"(?:\s*·\s*×(?P<count>\d+))?"
-    r"(?:\s*·\s*最近\s*(?P<last>\S+))?\s*$"
+    r"(?: +· ×(?P<count>\d+)(?:\s+·\s*最近\s*(?P<last>\d{4}-\d{2}-\d{2}))?)?\s*$"
 )
 
 
@@ -46,84 +48,114 @@ def _today():
     return datetime.date.today().isoformat()
 
 
+def _entry(line):
+    m = _LINE_RE.fullmatch(line.rstrip())
+    if not m:
+        return None
+    zh, en = m["zh"].strip(), m["en"].strip()
+    if not zh or not en or " · ×" in en:
+        return None
+    try:
+        count = int(m["count"] or 1)
+    except ValueError:
+        return None
+    return {"zh": zh, "en": en, "count": count, "last": m["last"] or ""}
+
+
 def parse(text):
-    """Parse glossary Markdown into a list of {zh, en, count, last} dicts."""
-    entries = []
-    for line in text.splitlines():
-        m = _LINE_RE.match(line.rstrip())
-        if not m:
-            continue
-        entries.append({
-            "zh": m.group("zh").strip(),
-            "en": m.group("en").strip(),
-            "count": int(m.group("count")) if m.group("count") else 1,
-            "last": (m.group("last") or "").strip(),
-        })
-    return entries
+    return [entry for entry in map(_entry, text.splitlines()) if entry]
 
 
 def _format_line(e):
     return f"- {e['zh']} → {e['en']}  · ×{e['count']} · 最近 {e['last']}"
 
 
-def _render(entries):
-    return _HEADER + "\n".join(_format_line(e) for e in entries) + "\n"
+_lock = threading.Lock()
+
+
+class GlossaryError(RuntimeError):
+    pass
+
+
+def _read(path):
+    # Only a missing directory entry means "new". Never follow a symlink.
+    try:
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            raise GlossaryError("Glossary.md 不是一般檔案，已停止讀寫。")
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+    except UnicodeDecodeError as exc:
+        raise GlossaryError("Glossary.md 不是有效的 UTF-8，未寫入。") from exc
+    except OSError as exc:
+        raise GlossaryError("無法讀取 Glossary.md，請檢查檔案權限。") from exc
 
 
 def load():
-    """Return all entries (empty list if no vault / no file)."""
     path = glossary_path()
-    if not path or not os.path.exists(path):
-        return []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return parse(f.read())
-    except Exception:
-        return []
+    return parse(_read(path) or "") if path else []
 
 
 def status():
-    vault = find_vault()
     path = glossary_path()
-    if not vault:
+    if not path:
         return {"available": False}
-    return {
-        "available": True,
-        "vault": vault,
-        "path": path,
-        "count": len(load()) if path and os.path.exists(path) else 0,
-    }
+    return {"available": True, "vault": os.path.dirname(path), "path": path,
+            "count": len(parse(_read(path) or ""))}
 
 
-def _norm_zh(s):
-    return (s or "").strip()
+def _replace(path, text, original):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="",
+                                         dir=os.path.dirname(path), delete=False) as f:
+            tmp = f.name
+            f.write(text)
+        # Typer and Obsidian are outside the process lock. Refuse a stale edit.
+        if _read(path) != original:
+            raise GlossaryError("Glossary.md 已變更，請重新收錄。")
+        os.replace(tmp, path)
+        tmp = None
+    except (OSError, UnicodeError) as exc:
+        raise GlossaryError("無法寫入 Glossary.md，原檔已保留。") from exc
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def record(zh, en):
-    """Upsert a pair. Same 中文 → count+1 & refresh date; new 中文 → append.
-
-    Returns the resulting entry, or raises RuntimeError if no vault is found.
-    """
-    zh, en = _norm_zh(zh), (en or "").strip()
-    if not zh or not en:
-        raise ValueError("zh and en are both required")
-    path = glossary_path()
-    if not path:
-        raise RuntimeError("找不到 Obsidian vault,無法寫入片語本。")
-
-    entries = load()
-    today = _today()
-    hit = next((e for e in entries if _norm_zh(e["zh"]) == zh), None)
-    if hit:
-        hit["count"] += 1
-        hit["last"] = today
-        hit["en"] = en  # keep the latest phrasing the user accepted
-        result = hit
-    else:
-        result = {"zh": zh, "en": en, "count": 1, "last": today}
-        entries.append(result)
-
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(_render(entries))
-    return result
+    if not all(isinstance(s, str) and s.strip() for s in (zh, en)):
+        raise ValueError("請填寫中英文。")
+    if (re.search(r"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]", zh + en)
+            or "→" in zh or "->" in zh or " · ×" in en):
+        raise ValueError("片語含換行或保留符號。")
+    zh, en = zh.strip(), en.strip()
+    with _lock:
+        path = glossary_path()
+        if not path:
+            raise RuntimeError("找不到 Obsidian vault，無法寫入片語本。")
+        original = _read(path)
+        text = _HEADER if original is None else original
+        result = {"zh": zh, "en": en, "count": 1, "last": _today()}
+        lines = text.splitlines(keepends=True)
+        for i, line in enumerate(lines):
+            hit = _entry(line)
+            if hit and hit["zh"] == zh:
+                result["count"] = hit["count"] + 1
+                ending = line[len(line.splitlines()[0]):]
+                lines[i] = _format_line(result) + ending
+                text = "".join(lines)
+                break
+        else:
+            newline = "\r\n" if "\r\n" in text else "\n"
+            if text and not text.endswith(("\r", "\n")):
+                text += newline
+            text += _format_line(result) + newline
+        _replace(path, text, original)
+        return result

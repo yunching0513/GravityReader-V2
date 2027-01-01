@@ -2,7 +2,7 @@
 
 > 目標:把 **昀氏閱讀(Yun's Reader)** 與 **Typer** 整合成一位科研人員的最佳助手,並針對輕度 ADHD 的注意力協助做最佳化。
 >
-> 最後更新:2026-06-06
+> 最後更新:2027-01-01（Reader 端）
 > 決策者:吳昀慶 · 由 Claude 協助規劃。
 
 ---
@@ -40,8 +40,8 @@
 最低風險、最快有感。
 
 ### 層次 2 · 互通(URL Scheme 互呼)
-- `yunsreader://open?paper=<id>&page=42`
-- `typer://write?seed=<note-id>`
+- `yunsreader://open?paper=<sourceTitle>&page=42`
+- `typer://write?seed=<vault 相對路徑>`
 - Yun's Reader 筆記旁多一顆 **`✎ 用 Typer 開始寫`**。
 - Typer 編輯時引用 `[[Reading/Einstein-1916#p42]]` → 跳回 Yun's Reader 那一頁。
 
@@ -70,6 +70,17 @@
 ---
 
 ## 6. 第一批執行清單(一週可完成)
+
+### Reader 端進度
+
+- [x] **Obsidian 與片語本**。沿用每則筆記一個 Markdown 檔與來源索引，保留原有 frontmatter。共用的 `Glossary.md` 只改命中行或於檔尾追加。讀取失敗、解碼失敗或換名前偵測到外部修改時停止寫入。
+- [x] **桌面連結**。筆記「回到原文」按書庫標題開啟並定位。macOS 有 vault 時可「✎ 用 Typer 開始寫」。兩種連結都用百分比編碼，空格用 `%20`。Typer 端進度另計。
+- [x] **回到上次**。保留 `lastPage`、`resumeInfo` 和思緒卸載盒。每份文件自動保存未送出的草稿，成功送出後清除。工具列可回到不晚於兩小時前的最近快照，先備份現況，不更動已存筆記。
+- [x] **今日簡報與柔性提醒**。未開啟文件時才顯示昨日閱讀進度與筆記數。累計閱讀 25 分鐘未記筆記時顯示淡朱色小圓點，番茄鐘休息和隱藏視窗期間暫停計時。
+- [ ] **語音速記**。Electron 的 `webkitSpeechRecognition` 沒有可用的辨識服務，暫緩實作，待決定辨識方案。
+
+<details>
+<summary>原始規劃（保留供對照，實際筆記格式與進度以上方為準）</summary>
 
 ### 步驟 1 · Obsidian vault 寫入
 - 後端新增 `~/Library/Application Support/obsidian/obsidian.json` 偵測(可參考 Typer 的 `mac/TyperMac/NotesStore.swift`,用 Python 寫一遍)。
@@ -103,6 +114,8 @@
 ### 步驟 4 · 語音速記(優先順序 3)
 - 選字浮層第三顆按鈕 🎤:長按錄音 → `webkitSpeechRecognition` 即時轉文字 → 自動存成一則筆記(綁當下論文 + 頁碼)。
 
+</details>
+
 ---
 
 ## 7. 風險與權衡
@@ -129,8 +142,8 @@
 
 | 階段 | 估時 | 何時 |
 |---|---|---|
-| 層次 1(本文件全部 6 步驟)| **1 週** | 待開工指示 |
-| 層次 2 | 約 3 週 | 層次 1 驗證後 |
+| 層次 1(第一批功能)| **1 週** | Reader 端進度見第 6 節 |
+| 層次 2 | 約 3 週 | Reader 端已接線，待雙端實機驗證 |
 | 層次 3 | 約 8–12 週 | 層次 1+2 驗證後 |
 
 ---
