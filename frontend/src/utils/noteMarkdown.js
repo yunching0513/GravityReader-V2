@@ -28,7 +28,7 @@ export function safeName(name, limit = 80) {
         .trim()
         .replace(/^\.+|\.+$/g, '')
         .replace(/\s+/g, ' ');
-    return (cleaned || 'untitled').slice(0, limit).trimEnd();
+    return (cleaned || 'untitled').slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
 }
 
 export function newGrId(now = new Date()) {
@@ -116,7 +116,10 @@ export function renderNote(n) {
     }
 
     if (src) {
-        parts.push('## 出處', `[[Sources/${src}]]${n.page ? ` · p.${n.page}` : ''}`, '');
+        const paper = encodeURIComponent(src).replaceAll('(', '%28').replaceAll(')', '%29');
+        const page = Number.isSafeInteger(n.page) && n.page > 0 ? `&page=${n.page}` : '';
+        parts.push('## 出處', `[[Sources/${src}]]${n.page ? ` · p.${n.page}` : ''}`,
+            '', `[回到原文](yunsreader://open?paper=${paper}${page})`, '');
     }
 
     return parts.join('\n');

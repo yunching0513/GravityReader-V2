@@ -185,7 +185,8 @@ export const addNote = async ({ fileId, text = '', en = '', zh = '', source = 'm
         const store = transaction.objectStore(NOTES_STORE);
         const note = { fileId, text, en, zh, source, page, createdAt: new Date().getTime() };
         const request = store.add(note);
-        request.onsuccess = () => resolve({ ...note, id: request.result });
+        transaction.oncomplete = () => resolve({ ...note, id: request.result });
+        transaction.onabort = () => reject(transaction.error);
         request.onerror = () => reject(request.error);
     });
 };

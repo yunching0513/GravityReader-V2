@@ -124,3 +124,18 @@ paid Apple Developer ID plus notarization.
 
 `build/icon.icns` is generated from `build/icon-source.html` (rendered to PNG,
 then `iconutil`). electron-builder picks it up automatically from `build/`.
+
+## Reader、Obsidian 與 Typer
+
+打包版註冊 `yunsreader://open?paper=A%20B&page=42`。筆記「## 出處」的「回到原文」使用 `sourceTitle(docName)`，書庫同名時開最近使用的一份。省略頁碼時沿用閱讀進度，超出頁數時停在末頁。連結只查本機書庫與本視窗最近載入的 5 份 Zotero PDF，不會為了找附件發出請求或啟動 AI。重開後請先從 Zotero 開啟附件，或將 PDF 加入書庫。需要另一個視窗可用 **File → New Window**。
+
+macOS 偵測到 vault 時，每則筆記會顯示「✎ 用 Typer 開始寫」。首次使用會先存進 Obsidian，已存的筆記直接開啟。主程序檢查實際路徑、Markdown 副檔名及 Reader 筆記身分後，才送出 `typer://write?seed=<編碼後的 vault 相對路徑>`。若顯示「找不到 Typer」，請確認已安裝支援此連結的 Typer。
+
+設定 `GR_VAULT_DIR` 時僅使用該資料夾，路徑不存在就停用 vault。未設定時從 Obsidian 的有效路徑中優先選擇開啟中且最近使用的 vault。共用片語本只修改 `Glossary.md` 的命中行，保留手寫內容。遇到讀取錯誤、無效 UTF-8 或檔案捷徑時停止寫入。
+
+## 閱讀接續
+
+- 未送出的文字按文件保存在本機 localStorage，送出成功才清除。與已存筆記分開，IndexedDB 不需升級。
+- 「↺ 回到 2 小時前」取不晚於該時間的最近快照，先保存現況，再還原文件、頁碼和草稿。每分鐘記錄，同一分鐘的連續修改合併，最多保留 360 筆，草稿總長上限約 100 萬字元。若無法備份現況就取消還原。
+- 啟動時優先接續上次文件。留在歡迎畫面且有昨天的紀錄時，才會顯示今日簡報。
+- 閱讀 25 分鐘沒有新增筆記時，工具列會出現小圓點。滑鼠停留或鍵盤聚焦即可看到提示。番茄鐘休息和視窗隱藏時不計時，新增筆記後重新計時。

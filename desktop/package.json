@@ -16,8 +16,10 @@
       "output": "release",
       "buildResources": "build"
     },
+    "protocols": [{ "name": "Yun's Reader", "schemes": ["yunsreader"] }],
     "files": [
       "main.js",
+      "links.js",
       "preload.js",
       "loading.html",
       "renderer/**"

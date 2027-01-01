@@ -1105,18 +1105,26 @@ class GlossaryRecord(BaseModel):
 
 @app.get("/api/glossary/status")
 def glossary_status():
-    return glossary_store.status()
+    try:
+        return glossary_store.status()
+    except glossary_store.GlossaryError as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/api/glossary/list")
 def glossary_list():
-    return {"entries": glossary_store.load()}
+    try:
+        return {"entries": glossary_store.load()}
+    except glossary_store.GlossaryError as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/api/glossary/record")
 def glossary_record(req: GlossaryRecord):
     try:
         entry = glossary_store.record(req.zh, req.en)
+    except glossary_store.GlossaryError as e:
+        raise HTTPException(status_code=500, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:

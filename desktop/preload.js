@@ -4,4 +4,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('gr', {
     reveal: (path) => ipcRenderer.invoke('gr:reveal', path),
+    onOpen: (callback) => {
+        const receive = (_event, url) => callback(url);
+        ipcRenderer.on('gr:open', receive);
+        ipcRenderer.send('gr:listening');
+        return () => ipcRenderer.removeListener('gr:open', receive);
+    },
+    ...(process.platform === 'darwin' && {
+        writeInTyper: (seed, id) => ipcRenderer.invoke('gr:typer', seed, id),
+    }),
 });
